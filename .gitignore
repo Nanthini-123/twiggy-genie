@@ -1,8 +1,11 @@
+<<<<<<< HEAD
 backend/.venv/
 .venv/
 venv/
 __pycache__/
 *.py[cod]
+=======
+>>>>>>> 1eb0e8f3b9df27192c1d40d190ec161ba04356b5
 node_modules/
 .env
 .env.local

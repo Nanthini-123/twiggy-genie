@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Twiggy Genie — India AI Open Round 2 (AI Engineer · Build)
 
 Solo submission featuring a **Coastal / Malabar editorial food-commerce** web app, a **stateless Streamable HTTP MCP server (`/mcp`)**, code-level safety guardrails, live SSE order tracking, and a 40-intent evaluation harness.
@@ -91,3 +92,15 @@ curl -s -X POST http://127.0.0.1:8000/mcp \
 - **Backend:** Deploy `backend/` to Render/Railway with start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 - **Frontend:** Deploy `frontend/` to Vercel with `VITE_API_BASE` set to the deployed backend URL.
 - **CORS / MCP Origins:** Add the Vercel URL to `CORS_ORIGINS` and `MCP_ALLOWED_ORIGINS`.
+=======
+# Twiggy Genie — India AI Open Round 2
+
+Remote MCP server, Commerce API, and Genie web agent for food ordering with code-level guardrails.
+
+## Status
+- [x] Day 1: Project scaffold and dataset import
+- [ ] Module 1: Database schema, auth, and Commerce API
+- [ ] Module 2: Remote `/mcp` server and code-level guardrails
+- [ ] Module 3: Genie web app (streaming chat, live cart, SSE, bonus features)
+- [ ] Module 4: Eval suite and documentation
+>>>>>>> 1eb0e8f3b9df27192c1d40d190ec161ba04356b5
