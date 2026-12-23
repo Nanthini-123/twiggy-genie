@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #f4f6f5;
+  --bg-paper: #ffffff;
+  --border-rule: #dce2df;
+  --text-ink: #11181c;
+  --accent-teal: #0f5c4d;
+  --semantic-safe: #1f6e54;
+  --semantic-amber: #b86b14;
+  --semantic-crimson: #9e1c2e;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-ink);
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+
+.tabular-metric {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
