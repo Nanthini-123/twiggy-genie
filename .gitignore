@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+frontend/dist/
+eval/results.json
+backend/eval/results.json
+backend/eval/latest_report.json
+.DS_Store
