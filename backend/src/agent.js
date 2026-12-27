@@ -6,6 +6,7 @@ import { executeMcpTool, TOOL_REGISTRY } from "./mcp.js";
 import {
   calculateEtaMins,
   buildTimeWeatherSuggestion,
+  getIstHour,
   canonicalizeAllergens,
   evaluateDishSafety,
   normalizeHinglish,
@@ -1107,7 +1108,7 @@ export async function handleChatStream(req, res) {
     try {
       const memory = await getPreferenceMemory(user.id);
       const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-      const timeCtx = buildTimeWeatherSuggestion(new Date().getHours(), "clear", null);
+      const timeCtx = buildTimeWeatherSuggestion(getIstHour(), "clear", null);
       let liveStateLine = "";
       try {
         const [{ rows: cartRows }, { rows: activeRows }, { rows: recentRows }, { rows: grpRows }] = await Promise.all([

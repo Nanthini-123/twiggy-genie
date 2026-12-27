@@ -29,6 +29,7 @@ import { config } from "./config.js";
 import { query } from "./db.js";
 import {
   buildTimeWeatherSuggestion,
+  getIstHour,
   canonicalizeAllergens,
   cityAnchorCoords,
   evaluateDishSafety,
@@ -610,7 +611,7 @@ apiRouter.get(
     }
 
     const memory = await getUserOrderMemory(user?.id, city);
-    const sug = buildTimeWeatherSuggestion(new Date().getHours(), weatherInfo.condition, weatherInfo.tempC);
+    const sug = buildTimeWeatherSuggestion(getIstHour(), weatherInfo.condition, weatherInfo.tempC);
 
     // Fetch real safe open dishes matching time-of-day / weather cuisines & keywords
     let suggestedDishes = [];

@@ -349,7 +349,17 @@ export function calculateEtaMins(prepTimeMins, restLat, restLng, userLat = null,
   return Math.max(10, Number(prepTimeMins) + travelMins + 4);
 }
 
-export function buildTimeWeatherSuggestion(hour = new Date().getHours(), weather = "clear", tempC = null) {
+export function getIstHour(date = new Date()) {
+  return Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      hour12: false,
+    }).format(date)
+  ) % 24;
+}
+
+export function buildTimeWeatherSuggestion(hour = getIstHour(), weather = "clear", tempC = null) {
   const h = ((Number(hour) % 24) + 24) % 24;
   const w = String(weather || "clear").trim().toLowerCase();
   const t = tempC === null || tempC === undefined || Number.isNaN(Number(tempC)) ? null : Number(tempC);
