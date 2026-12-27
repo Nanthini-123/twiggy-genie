@@ -15,11 +15,13 @@ import {
   getRestaurantMenu,
   listRestaurants,
   loadGroupIntoHostCart,
+  placeAllCartOrders,
   placeAllGroupOrders,
   ORDER_STAGES,
   placeUserOrder,
   previewUserOrder,
   removeGroupItem,
+  updateGroupRestaurant,
   removeItemFromCart,
   setCartItemQuantity,
 } from "./commerce.js";
@@ -178,6 +180,106 @@ apiRouter.patch(
   })
 );
 
+// Short-lived single-use password reset tokens (SHA-256 hashed key -> { email, expiresAt })
+const passwordResetTokens = new Map();
+
+apiRouter.post(
+  "/auth/forgot-password",
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email || "").toLowerCase().trim();
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({ error: "INVALID_EMAIL", message: "Please enter a valid email address." });
+    }
+    const { rows } = await query(`SELECT id, email FROM users WHERE LOWER(email) = $1`, [email]);
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "USER_NOT_FOUND", message: "No account found with that email address." });
+    }
+    const rawToken = crypto.randomBytes(16).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    passwordResetTokens.set(tokenHash, {
+      userId: String(rows[0].id),
+      email,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    res.json({
+      ok: true,
+      message: "Reset token generated (valid for 10 minutes). In production this token is emailed to the user.",
+      reset_token: rawToken,
+      expires_in_secs: 600,
+    });
+  })
+);
+
+apiRouter.post(
+  "/auth/reset-password",
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email || "").toLowerCase().trim();
+    const rawToken = String(req.body?.reset_token || "").trim();
+    const newPassword = String(req.body?.new_password || "");
+    const confirmPassword = String(req.body?.confirm_password || "");
+    if (!email || !rawToken) {
+      return res.status(400).json({ error: "INVALID_INPUT", message: "Email and reset token are required." });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: "WEAK_PASSWORD", message: "New password must be at least 6 characters." });
+    }
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return res.status(400).json({ error: "PASSWORD_MISMATCH", message: "Passwords do not match." });
+    }
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const entry = passwordResetTokens.get(tokenHash);
+    if (!entry || entry.email !== email || entry.expiresAt < Date.now()) {
+      passwordResetTokens.delete(tokenHash);
+      return res.status(400).json({ error: "INVALID_RESET_TOKEN", message: "Reset token is invalid or expired. Please request a new one." });
+    }
+    const pwHash = hashPassword(newPassword);
+    await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [pwHash, entry.userId]);
+    passwordResetTokens.delete(tokenHash);
+    res.json({ ok: true, message: "Password reset successfully. Please sign in with your new password." });
+  })
+);
+
+apiRouter.post(
+  "/auth/change-password",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const currentPassword = String(req.body?.current_password || "");
+    const newPassword = String(req.body?.new_password || "");
+    const confirmPassword = String(req.body?.confirm_password || "");
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: "INVALID_INPUT", message: "Current password and new password are required." });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: "WEAK_PASSWORD", message: "New password must be at least 6 characters." });
+    }
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return res.status(400).json({ error: "PASSWORD_MISMATCH", message: "New password and confirm password do not match." });
+    }
+    const { rows } = await query(`SELECT password_hash FROM users WHERE id = $1`, [req.user.id]);
+    if (rows.length === 0 || !verifyPassword(currentPassword, rows[0].password_hash)) {
+      return res.status(401).json({ error: "WRONG_PASSWORD", message: "Current password is incorrect." });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: "SAME_PASSWORD", message: "New password must be different from your current password." });
+    }
+    const pwHash = hashPassword(newPassword);
+    await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [pwHash, req.user.id]);
+    res.json({ ok: true, message: "Password updated successfully." });
+  })
+);
+
+apiRouter.delete(
+  "/auth/account",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { rows } = await query(`DELETE FROM users WHERE id = $1 RETURNING id`, [req.user.id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "USER_NOT_FOUND", message: "Account not found." });
+    }
+    res.json({ ok: true, message: "Your account and all associated data have been permanently deleted." });
+  })
+);
+
 apiRouter.post(
   "/eval/token",
   asyncHandler(async (req, res) => {
@@ -279,14 +381,24 @@ apiRouter.get(
   asyncHandler(async (req, res) => {
     const { rows } = await query(
       `SELECT o.id, o.restaurant_id, r.name AS restaurant_name, o.items_snapshot,
-              o.total_amount, o.status, o.eta_mins, o.confirmation_id, o.created_at
+              o.total_amount, o.status, o.eta_mins, o.confirmation_id,
+              o.group_share_code, o.group_participants, go.mode AS group_mode, o.created_at
        FROM orders o
        JOIN restaurants r ON r.id = o.restaurant_id
+       LEFT JOIN group_orders go ON go.share_code = o.group_share_code
        WHERE o.user_id = $1
        ORDER BY o.created_at DESC LIMIT 50`,
       [req.user.id]
     );
     res.json({ orders: rows });
+  })
+);
+
+apiRouter.post(
+  "/orders/place-all",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    res.status(201).json(await placeAllCartOrders(req.user, Boolean(req.body?.reconfirmed)));
   })
 );
 
@@ -335,7 +447,12 @@ apiRouter.post(
 
 const streamOrderEvents = asyncHandler(async (req, res) => {
   const order = await getOrderById(req.user.id, req.params.id);
-  const startIdx = Math.max(0, Number(req.headers["last-event-id"] || 0));
+  const currentStageIdx = ORDER_STAGES.indexOf(order.status);
+  const startIdx = Math.max(
+    0,
+    Number(req.headers["last-event-id"] || 0),
+    currentStageIdx >= 0 ? currentStageIdx : 0
+  );
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -400,30 +517,34 @@ apiRouter.get("/orders/:id/stream", requireAuth, streamOrderEvents);
 
 apiRouter.post("/chat", requireAuth, handleChatStream);
 
-async function getUserOrderMemory(userId) {
-  if (!userId) return { order_count: 0, favorite_restaurant: null, favorite_dish: null, summary: "" };
+async function getUserOrderMemory(userId, city = null) {
+  if (!userId) return { order_count: 0, favorite_restaurant: null, favorite_dish: null, label: "", summary: "" };
   const { rows } = await query(
-    `SELECT r.name AS restaurant_name, o.items_snapshot, o.status
+    `SELECT r.name AS restaurant_name, r.city AS restaurant_city, o.items_snapshot, o.status
      FROM orders o
      JOIN restaurants r ON r.id = o.restaurant_id
      WHERE o.user_id = $1 AND o.status <> 'CANCELLED'
+       AND ($2::text IS NULL OR LOWER(r.city) = LOWER($2))
      ORDER BY o.created_at DESC LIMIT 20`,
-    [userId]
+    [userId, city ? String(city).trim() : null]
   );
   if (rows.length === 0) {
     return { order_count: 0, favorite_restaurant: null, favorite_dish: null, summary: "" };
   }
   const restCounts = new Map();
-  const dishCounts = new Map();
+  const dishesByRest = new Map();
   for (const row of rows) {
     restCounts.set(row.restaurant_name, (restCounts.get(row.restaurant_name) || 0) + 1);
+    if (!dishesByRest.has(row.restaurant_name)) dishesByRest.set(row.restaurant_name, new Map());
+    const dMap = dishesByRest.get(row.restaurant_name);
     for (const item of row.items_snapshot || []) {
       const name = item.name || item.dish_name;
-      if (name) dishCounts.set(name, (dishCounts.get(name) || 0) + Number(item.quantity || 1));
+      if (name) dMap.set(name, (dMap.get(name) || 0) + Number(item.quantity || 1));
     }
   }
   const favoriteRestaurant = [...restCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
-  const favoriteDish = [...dishCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  const favDishMap = favoriteRestaurant ? dishesByRest.get(favoriteRestaurant) : null;
+  const favoriteDish = favDishMap ? ([...favDishMap.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null) : null;
   const summary = favoriteRestaurant
     ? `Your usual${favoriteDish ? ` (${favoriteDish})` : ""} from ${favoriteRestaurant}?`
     : "";
@@ -439,8 +560,9 @@ apiRouter.get(
   "/suggestions",
   asyncHandler(async (req, res) => {
     const city = String(req.query.city || "Bengaluru").trim();
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const cacheKey = city.toLowerCase();
-    let weatherInfo = weatherCache.get(cacheKey);
+    let weatherInfo = forceRefresh ? null : weatherCache.get(cacheKey);
 
     if (!weatherInfo || weatherInfo.exp <= Date.now()) {
       let condition = "clear";
@@ -487,7 +609,7 @@ apiRouter.get(
       user = null;
     }
 
-    const memory = await getUserOrderMemory(user?.id);
+    const memory = await getUserOrderMemory(user?.id, city);
     const sug = buildTimeWeatherSuggestion(new Date().getHours(), weatherInfo.condition, weatherInfo.tempC);
 
     // Fetch real safe open dishes matching time-of-day / weather cuisines & keywords
@@ -535,16 +657,22 @@ apiRouter.get(
         });
       }
       scored.sort((a, b) => b._score - a._score || a.price - b.price);
-      const picked = [];
+      const uniqueScored = [];
       const usedBase = new Set();
       for (const s of scored) {
         const baseName = s.name.replace(/\s*\([^)]*\)\s*/g, "").trim().toLowerCase();
         if (usedBase.has(baseName)) continue;
         usedBase.add(baseName);
-        const { _score, ...clean } = s;
-        picked.push(clean);
-        if (picked.length >= 4) break;
+        uniqueScored.push(s);
+        if (uniqueScored.length >= 28) break;
       }
+      if (forceRefresh && uniqueScored.length > 8) {
+        for (let i = uniqueScored.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [uniqueScored[i], uniqueScored[j]] = [uniqueScored[j], uniqueScored[i]];
+        }
+      }
+      const picked = uniqueScored.slice(0, 8).map(({ _score, ...clean }) => clean);
       suggestedDishes = picked;
     } catch {
       suggestedDishes = [];
@@ -558,15 +686,80 @@ apiRouter.get(
       "ek masala dosa bina peanut manga do",
     ];
 
+    // Recommended open restaurants matching time/weather cuisines
+    let suggestedRestaurants = [];
+    try {
+      const { rows: restRows } = await query(
+        `SELECT id, name, cuisine, rating, is_open, lat, lng, price_band
+         FROM restaurants
+         WHERE LOWER(city) = LOWER($1) AND is_open = TRUE
+         ORDER BY rating DESC LIMIT 40`,
+        [city]
+      );
+      const cuisinesLower = new Set((sug.cuisines || []).map((c) => c.toLowerCase()));
+      const ranked = restRows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        rating: Number(r.rating || 0),
+        is_open: Boolean(r.is_open),
+        price_band: Number(r.price_band || 2),
+        _score: (cuisinesLower.has(String(r.cuisine || "").toLowerCase()) ? 2 : 0) + Number(r.rating || 0),
+      }));
+      ranked.sort((a, b) => b._score - a._score);
+      const restPool = ranked.slice(0, 18);
+      if (forceRefresh && restPool.length > 6) {
+        for (let i = restPool.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [restPool[i], restPool[j]] = [restPool[j], restPool[i]];
+        }
+      }
+      suggestedRestaurants = restPool.slice(0, 6).map(({ _score, ...clean }) => clean);
+    } catch {
+      suggestedRestaurants = [];
+    }
+
+    // Guest users with 0 orders get a clearly labeled suggested favorite; new real users get none until 1st order
+    const finalMemory =
+      memory.order_count === 0 && suggestedDishes[0]
+        ? {
+            order_count: 0,
+            is_suggested: true,
+            label: `Most Favourite in ${city}`,
+            favorite_restaurant: suggestedDishes[0].restaurant_name,
+            favorite_dish: suggestedDishes[0].name,
+            summary: `Most popular in ${city}: ${suggestedDishes[0].name} from ${suggestedDishes[0].restaurant_name}?`,
+          }
+        : {
+            ...memory,
+            label: memory.order_count === 1 ? "Your Recent Order" : "Most Frequently Ordered",
+          };
+
+    const activeDiet = user?.diet || "nonveg";
+    const activeAllergens = user?.allergens || [];
+    const criteria = {
+      city,
+      slot: sug.slot,
+      weather: weatherInfo.condition,
+      temperature_c: weatherInfo.tempC,
+      diet: activeDiet,
+      allergens: activeAllergens,
+      cuisines: sug.cuisines || [],
+      keywords: (sug.keywords || []).slice(0, 6),
+      how_selected: `Live score = +4 keyword match (${(sug.keywords || []).slice(0, 4).join(", ") || "seasonal"}) +2 cuisine match (${(sug.cuisines || []).join(", ") || "popular"}) +0.3 × rating, strictly filtered to open ${city} restaurants safe for ${activeDiet.toUpperCase()}${activeAllergens.length ? ` (no ${activeAllergens.join(", ")})` : ""}.`,
+    };
     res.json({
       ...sug,
       city,
+      current_time_iso: new Date().toISOString(),
       source: weatherInfo.source,
       weather: { city, condition: weatherInfo.condition, temperature_c: weatherInfo.tempC, source: weatherInfo.source },
       suggestion: { slot: sug.slot, headline: sug.headline, prompt: sug.prompt },
+      criteria,
       dishes: suggestedDishes,
+      restaurants: suggestedRestaurants,
       chips,
-      memory,
+      memory: finalMemory,
     });
   })
 );
@@ -634,6 +827,16 @@ apiRouter.get(
       dishes: data.dishes,
       items: data.dishes,
     });
+  })
+);
+
+apiRouter.post(
+  "/groups/:shareCode/restaurant",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const clearExisting = req.body?.clear_existing !== undefined ? Boolean(req.body.clear_existing) : true;
+    const g = await updateGroupRestaurant(req.user, req.params.shareCode, req.body?.restaurant_id, clearExisting);
+    res.json(shapeGroupForClient(g));
   })
 );
 

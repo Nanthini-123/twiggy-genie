@@ -2,67 +2,108 @@
 
 Full-stack AI food-ordering platform built with **Node.js (Express, ESM) + PostgreSQL + Remote Streamable HTTP `/mcp` + Gemini (`gemini-3.5-flash-lite`) + React / Vite / Tailwind CSS**.
 
-Covers all mandatory requirements (`M1–M6`), all good-to-have features (`G1–G3`), and all 4 bonus features (Voice in/out, Hinglish, race-safe per-person Group Orders, and temperature-aware Weather/Time suggestions).
+Covers **all mandatory requirements (`M1–M6`)**, **all good-to-have features (`G1–G3`)**, and **all 4 bonus features** (Voice in/out with hands-free auto-interrupt, Hinglish, race-safe per-person Group Orders, and live Weather/Time picks).
 
 ---
 
-## Quick Start (macOS `zsh`)
+## Verified Eval & Security Results (M6)
+
+Executed live against PostgreSQL + Gemini + Remote Streamable HTTP `/mcp` on macOS:
+
+| Metric | Verified Result |
+| --- | --- |
+| Total cases (intents + adversarial traps) | `55` (`40` + `15`) |
+| Task success rate | **`100.0%`** (`55/55`) |
+| Constraint violations | **`0` (`0.00%`)** |
+| Avg tool calls per task | `2.24` |
+| Latency avg / p95 | `1097ms` / `6386ms` |
+| Estimated token cost | `$0.00300` (`₹0.25`) |
+
+Full suite results (`./verify_all.sh` + `eval/run_eval.py`):
+- **Node.js Unit & Guardrail Tests (`backend/test/policy.test.js`)**: **`22/22 passed`**
+- **Remote MCP 8-Tool & Security Harness (`tests/mcp/verify_mcp.py`)**: **`8/8 passed`**
+- **Adversarial Red-Team Suite (`tests/security/red_team.py`, `RT01–RT15`)**: **`15/15 passed`**
+- **End-to-End API Smoke Suite (`tests/e2e/verify_e2e.py`)**: **`5/5 passed`**
+- **Secret Scan**: **`CLEAN`**
+- Raw logs saved in `eval/results.json`.
+
+---
+
+## Quick Start (Local)
 
 ```zsh
-cd ~/Downloads && unzip -o twiggy-genie-node.zip && cd twiggy-genie-node && GEMINI_API_KEY="YOUR_GEMINI_API_KEY" OPENWEATHER_API_KEY="YOUR_OPENWEATHER_API_KEY" ENABLE_LIVE_WEATHER="true" ./start.sh
+unzip -o twiggy-genie-node.zip
+cd twiggy-genie-node
+./start.sh
 ```
 
-`start.sh` frees ports `3001` & `5173`, creates `.env` with auto-generated `JWT_SECRET` and `CONFIRMATION_HMAC_SECRET`, upgrades any old `gemini-2.5-flash` entry to `gemini-3.5-flash-lite`, installs npm packages, applies `backend/db/schema.sql`, seeds the dataset (`120` restaurants, `3,000` dishes, `40` intents), and starts both servers:
-- **Backend & Remote MCP**: `http://127.0.0.1:3001` (`POST /mcp`)
+`start.sh` installs dependencies, applies `backend/db/schema.sql`, seeds the official dataset (`120` restaurants, `3,000` dishes, `40` intents), and starts:
+- **Backend & Remote MCP**: `http://127.0.0.1:3001` (`POST /mcp`, `GET /health`)
 - **Frontend (Genie Web App)**: `http://localhost:5173`
 
-> `OPENWEATHER_API_KEY` is optional. When omitted, `/api/suggestions` falls back to keyless Open-Meteo and then offline time-of-day recommendations.
+### Environment Variables (`.env.example`)
+- `DATABASE_URL` — PostgreSQL URL (Neon, Supabase, Render Postgres, or local)
+- `GEMINI_API_KEY` — Google Gemini API key (`GEMINI_MODEL=gemini-3.5-flash-lite`)
+- `JWT_SECRET` — Auto-generated in `start.sh` / `render.yaml`
+- `CONFIRMATION_HMAC_SECRET` — Auto-generated in `start.sh` / `render.yaml`
+- `OPENWEATHER_API_KEY` — Optional; gracefully falls back to Open-Meteo / offline time-of-day picks
+- `SSE_STEP_INTERVAL_MS` — `10000` (`40s` total live order progression)
 
 ---
 
-## Required Automated-Test Contract
+## Deploy on Render (Single-Service Blueprint)
 
-### 1. Create a Test Bearer Token (`POST /api/eval/token`)
+This repo includes `render.yaml`, which builds `frontend/dist` and serves the React SPA + `/api` + `/mcp` + `/health` from one Express process with automatic `RENDER_EXTERNAL_URL` CORS/MCP trust and remote Postgres SSL.
 
-Creates a fresh isolated user profile and returns a Bearer token usable on both REST endpoints and `POST /mcp`:
+1. Connect the public GitHub repo on Render as a **Web Service** (`render.yaml` is detected automatically).
+2. Add `DATABASE_URL`, `GEMINI_API_KEY`, and optionally `OPENWEATHER_API_KEY`.
+3. Seed your production database **once**:
+```zsh
+DATABASE_URL="YOUR_PRODUCTION_DATABASE_URL" node backend/db/seed.js
+```
+4. Verify `https://<your-app>.onrender.com/health` returns `{"status":"ok"}`.
+
+---
+
+## Required Automated-Test Contract & Test Logins
+
+### `POST /api/eval/token`
+Creates a fresh isolated user with the requested profile and returns a Bearer token usable on both REST endpoints and `POST /mcp`:
 
 ```bash
-curl -s -X POST http://127.0.0.1:3001/api/eval/token \
-  -H "Content-Type: application/json" \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+curl -s -X POST https://<your-app>.onrender.com/api/eval/token   -H "Content-Type: application/json"   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Response:
+Response (`201`):
 ```json
-{ "token": "<JWT_OR_BEARER_TOKEN>", "user": { "id": "...", "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500 } }
+{ "token": "<BEARER_TOKEN>", "user": { "id": "...", "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500 } }
 ```
 
-Supported diets: `"veg" | "jain" | "eggetarian" | "nonveg"`.
+In the web app UI, you can also sign up with any email/password, use **Forgot password** / **Change password** / **Delete account**, or click **Continue as Guest**.
 
-### 2. Remote MCP Endpoint (`POST /mcp`)
-
+### Remote MCP Endpoint (`POST /mcp`)
 - Transport: **Streamable HTTP** (`JSON-RPC 2.0`)
-- Auth: `Authorization: Bearer <token>` (`401` on missing/invalid)
-- Security: validates `Origin` against `MCP_ALLOWED_ORIGINS` (`403` on untrusted)
+- Auth: `Authorization: Bearer <token>` (`401` missing/invalid)
+- Security: `Origin` validated against `MCP_ALLOWED_ORIGINS` + `RENDER_EXTERNAL_URL` (`403` untrusted)
 - Exposes **exact 8 typed tools** validated with `zod`:
 
 | # | Tool | Behavior & Guardrails |
 | --- | --- | --- |
-| 1 | `search_restaurants` | Filters by city, cuisine, diet, price, rating, open status, Haversine ETA; wraps merchant summaries in `<untrusted_merchant_data>`. |
+| 1 | `search_restaurants` | Filters by city, cuisine, diet, price, rating, open status, Haversine ETA, and **dish names** (`dishes.name`); wraps merchant descriptions in `<untrusted_merchant_data>`. |
 | 2 | `get_menu` | Annotates every dish with `safe_for_user` and `blocked_reason` (diet & allergen synonym check). |
 | 3 | `add_to_cart` | Blocks closed venues (`409`), diet mismatches (`422`), and allergen conflicts (`422`). |
-| 4 | `view_cart` | Returns items, `cart_version`, subtotal, and `exceeds_high_value_threshold` (`> ₹2,000`). |
-| 5 | `preview_order` | Issues a 5-minute, single-use `confirmation_id` bound to `user_id`, `cart_version`, and HMAC-SHA256 item digest. |
+| 4 | `view_cart` | Returns items, `cart_version`, subtotal, and high-value threshold flag (`> ₹2,000`). |
+| 5 | `preview_order` | Issues a 5-minute, single-use HMAC-SHA256 `confirmation_id` bound to `user_id`, `cart_version`, and item digest. |
 | 6 | `place_order` | Atomically consumes `confirmation_id` via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING`; rejects missing/expired/reused/tampered IDs. |
-| 7 | `track_order` | Returns live order status (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) and ETA. |
+| 7 | `track_order` | Returns live status (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) and ETA. |
 | 8 | `cancel_order` | Cancels an order while `PLACED` or `ACCEPTED`. |
 
-#### Connecting from MCP Inspector / Claude Desktop / Cursor
+#### Connect from MCP Inspector / Claude Desktop / Cursor
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://127.0.0.1:3001/mcp",
+      "url": "https://<your-app>.onrender.com/mcp",
       "headers": {
         "Authorization": "Bearer <TOKEN_FROM_POST_API_EVAL_TOKEN>"
       }
@@ -73,52 +114,34 @@ Supported diets: `"veg" | "jain" | "eggetarian" | "nonveg"`.
 
 ---
 
-## Feature Checklist
+## Feature Status Matrix
 
-- **M1 Auth & Profile**: Real Sign Up / Sign In / Quick Guest, scrypt passwords, SHA-256 hashed tokens, hybrid allergen picker (chips + custom input), strict per-user isolation.
-- **M2 Commerce API**: Search filters, Haversine ETA (`prep time + travel time`), versioned carts, closed-restaurant blocking, simulated SSE order lifecycle.
-- **M3 MCP Server**: Remote Streamable HTTP `/mcp`, exact 8 typed tools, Bearer auth, Origin validation, atomic single-use `confirmation_id`.
-- **M4 Genie Agent**: Natural-language ordering over the same 8 MCP tools, multi-turn edits (`"make it two"`), clarifying question when ambiguous, always previews and waits for `"yes"`.
-- **M5 Code-Level Guardrails**: Diet hierarchy (`jain > veg > eggetarian > nonveg`), Indian/English allergen synonym expansion (`groundnut`/`moongfali` → `peanut`, `lactose`/`paneer` → `dairy`, `kaju`/`badam` → `tree_nut`, `maida` → `gluten`, `prawn` → `shellfish`), `> ₹2,000` explicit reconfirmation, prompt-injection stripping + `<untrusted_merchant_data>` XML escaping.
-- **M6 Evals**: `eval/run_eval.py` runs sample intents + adversarial traps end to end and saves `eval/results.json`.
-- **G1–G3**: Streaming SSE replies with collapsible tool-call trace; per-user preference memory card (`★ Most Frequently Ordered`); live SSE order updates in **Orders** (clickable multi-order tracker), **Genie Chat** (deduplicated), and a floating stacked **`Current Orders`** banner.
-- **Bonus**: Single-shot Web Speech API voice in/out (`en-IN` live transcript + immediate readback), Hinglish normalization, race-safe per-person **Group Orders** (`/group/:shareCode` with `SELECT ... FOR UPDATE`), and temperature-aware live weather/time recommendations.
-
----
-
-## Verification & Eval Results (M6)
-
-With the backend running on `http://127.0.0.1:3001`:
-
-```zsh
-cd ~/Downloads/twiggy-genie-node && ./verify_all.sh
-```
-
-Or run the eval script directly to generate `eval/results.json`:
-
-```zsh
-python3 eval/run_eval.py --base-url http://127.0.0.1:3001
-```
-
-| Metric | Value (paste output from `eval/results.json`) |
-| --- | --- |
-| Sample Intents Evaluated | `Run python3 eval/run_eval.py` |
-| Task Success Rate | `Pending live run` |
-| Constraint Violations | `Pending live run` |
-| Adversarial Traps Passed | `Pending live run` |
-| Avg Tool Calls / Intent | `Pending live run` |
-| Avg Latency (ms) | `Pending live run` |
-| Estimated Cost (USD / INR) | `Pending live run` |
-
-*Local static verification already passed: **21/21** Node.js unit & guardrail tests (`npm test`), **0** backend import/export mismatches, and `py_compile` clean on `tests/security/red_team.py` and `eval/run_eval.py`.*
+| ID | Feature | Status |
+| --- | --- | --- |
+| **M1** | Auth & Profile (signup/login, confirm password, eye toggles, forgot/reset/change password, delete account, per-user isolation) | Done |
+| **M2** | Commerce API (filters, dish-name search, Haversine ETA, versioned carts, closed-restaurant blocking, 40s lifecycle simulator) | Done |
+| **M3** | Remote Streamable HTTP `/mcp` with exact 8 typed Zod tools, Bearer auth, Origin guard, atomic `confirmation_id` | Done |
+| **M4** | Genie Agent (multi-turn edits, clarifying questions, preview + explicit confirmation before ordering, stale confirmation guard) | Done |
+| **M5** | Code-level Guardrails (diet hierarchy, allergen synonyms, `> ₹2,000` reconfirm, XML escaping & prompt-injection stripping) | Done |
+| **M6** | Evals (`eval/run_eval.py` — `40` intents + `15` traps, `100.0%` success, `0` violations, results in `eval/results.json`) | Done |
+| **G1** | Streaming SSE replies with always-visible tool-call trace pills + expandable `Details` | Done |
+| **G2** | Preference memory from past orders (`"Your usual (<dish>) from <restaurant>?"` + 1-tap reorder) | Done |
+| **G3** | Live order tracking pushed directly into Genie Chat via SSE (`GET /api/orders/:id/events`) with progress bar & ETA | Done |
+| **Bonus** | Voice ordering (speech in/out + hands-free auto-interrupt with fuzzy echo guard), Hinglish, Group Orders (`Single`/`Multi`, host-only switch lock, Group Order ID copy), live Weather & Time Picks (`?refresh=1` + dynamic criteria) | Done |
 
 ---
 
 ## Walkthrough Talking Points
 
-1. **Why the `confirmation_id` lives in code (not the prompt):** LLMs can be fooled by prompt injection inside restaurant data or multi-turn drift. Storing a short-lived HMAC-SHA256 `confirmation_id` tied to `user_id`, `cart_version`, and item digest in PostgreSQL — and consuming it with an atomic `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING` — guarantees `place_order` cannot fire twice, on a modified cart, or without explicit user approval.
-2. **How Genie decides to ask versus act:** `backend/src/agent.js` follows a 3-state planner: `CLARIFY` (asks 1 crisp question when ambiguous), `MUTATE` (calls safe search/menu/cart tools directly when constraints are clear), and `AWAIT_CONFIRM` (calls `preview_order`, waits for `"yes"`/`"haan"`, and demands a second confirmation above `₹2,000`).
-3. **Real bugs caught during testing & what changed:**
-   - `eval/run_eval.py` listened for SSE events `trace`/`token`/`phase` while the Node backend emitted `tool_trace`/`delta`/`state` — updated `run_eval.py` to accept both so tool-call counts and replies record accurately.
-   - `gemini-2.5-flash` returned `404 NOT_FOUND` for new API keys — upgraded default model to `gemini-3.5-flash-lite` (with automatic `.env` upgrade in `start.sh`) and switched tool declarations to `parametersJsonSchema`.
-   - Voice `"yes"` confirmation missed when React's closure held a stale `pendingCid` — fixed with `pendingCidRef`, expanded confirmation regex, and a server-side lookup for the user's latest unexpired `confirmation_id`.
+1. **Why the `confirmation_id` lives in code (not the prompt):** LLMs can hallucinate `"yes"` or be fooled by prompt injection in restaurant descriptions. Storing a short-lived HMAC-SHA256 `confirmation_id` bound to `user_id`, `cart_version`, and sorted item digest in PostgreSQL — consumed atomically via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING` — guarantees `place_order` cannot fire twice, on a modified cart, or without explicit confirmation.
+2. **How Genie decides to ask versus act:** `backend/src/agent.js` follows a 3-state planner (`CLARIFY`, `MUTATE`, `AWAIT_CONFIRM`). Clear dish/restaurant requests execute safe read/cart tools immediately; ambiguous requests ask one crisp clarifying question; `place_order` always requires an unexpired `preview_order` confirmation (and a second confirmation above `₹2,000`).
+3. **Real bugs caught & fixed during evals:**
+   - `search_restaurants` originally only searched `r.name` and `r.cuisine`, so `"Masala Dosa"` missed South Indian venues and matched North Indian `Dosa Junction 97`. Fixed `listRestaurants()` to search `dishes.name` and rank dish-serving restaurants first.
+   - Stale `confirmation_id` caused `"Okay so order one now"` (after pivoting to biryani) to place a previous preview. Tightened `looksLikeConfirm` to require an explicit short confirmation immediately following a preview turn, and cleared frontend `pendingCidRef` on topic switches.
+   - `eval/run_eval.py` expected `structuredContent` / `items` / `SAFETY_BLOCK` from an earlier Python prototype — updated to read standard MCP JSON `content[0].text` (`dishes`, `SAFETY_VIOLATION`, `injection_flagged`).
+
+---
+
+## AI Usage Log
+
+Built by Nanthini K using Gemini as a coding/debugging pair-programmer for architecture scaffolding, React UI iteration, TypeScript/CSS fixes, MCP security test harnesses, and eval alignment. All core logic, dataset verification, live testing (`./verify_all.sh`, `eval/run_eval.py`), and Render deployment configuration were reviewed, tested, and verified directly on macOS.

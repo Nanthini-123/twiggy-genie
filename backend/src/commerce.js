@@ -54,9 +54,12 @@ export async function listRestaurants({
     filters.push(`r.rating >= ${push(Number(minRating))}`);
   }
   if (openOnly) filters.push("r.is_open = TRUE");
+  let searchDishOrder = "";
   if (search) {
     const p = push(`%${search.trim()}%`);
-    filters.push(`(LOWER(r.name) LIKE LOWER(${p}) OR LOWER(r.cuisine) LIKE LOWER(${p}))`);
+    const dishExists = `EXISTS (SELECT 1 FROM dishes ds WHERE ds.restaurant_id = r.id AND ds.is_available = TRUE AND LOWER(ds.name) LIKE LOWER(${p}))`;
+    filters.push(`(${dishExists} OR LOWER(r.name) LIKE LOWER(${p}) OR LOWER(r.cuisine) LIKE LOWER(${p}))`);
+    searchDishOrder = `CASE WHEN ${dishExists} THEN 0 ELSE 1 END, `;
   }
 
   const dishClauses = ["d.restaurant_id = r.id", "d.is_available = TRUE"];
@@ -81,7 +84,7 @@ export async function listRestaurants({
            COALESCE((SELECT ROUND(AVG(d.prep_time_mins))::int FROM dishes d WHERE d.restaurant_id = r.id), 20) AS prep_time_mins
     FROM restaurants r
     WHERE ${filters.join(" AND ")}
-    ORDER BY r.is_open DESC, r.rating DESC, r.name ASC
+    ORDER BY ${searchDishOrder}r.is_open DESC, r.rating DESC, r.name ASC
     LIMIT ${push(lim)}
   `;
 
@@ -213,7 +216,7 @@ export async function getCartState(userId) {
 
   const { rows: itemRows } = await query(
     `SELECT ci.dish_id, ci.quantity, d.price AS unit_price, d.name, d.diet, d.is_jain,
-            d.allergens, d.restaurant_id, r.name AS restaurant_name, r.is_open AS restaurant_is_open
+            d.allergens, d.restaurant_id, r.name AS restaurant_name, r.city AS restaurant_city, r.is_open AS restaurant_is_open
      FROM cart_items ci
      JOIN dishes d ON d.id = ci.dish_id
      JOIN restaurants r ON r.id = d.restaurant_id
@@ -233,6 +236,7 @@ export async function getCartState(userId) {
     allergens: canonicalizeAllergens(i.allergens),
     restaurant_id: i.restaurant_id,
     restaurant_name: i.restaurant_name,
+    restaurant_city: i.restaurant_city,
   }));
   const restMap = new Map();
   for (const it of items) {
@@ -240,6 +244,7 @@ export async function getCartState(userId) {
       restMap.set(it.restaurant_id, {
         restaurant_id: it.restaurant_id,
         restaurant_name: it.restaurant_name,
+        restaurant_city: it.restaurant_city,
         items: [],
         subtotal: 0,
       });
@@ -509,12 +514,29 @@ export async function placeUserOrder(user, confirmationId, reconfirmed = false) 
       user.city
     );
 
+    const grpMeta = pendingCartGroupMeta.get(String(user.id));
+    const singleItemsWithMeta = grpMeta
+      ? orderItems.map((it) => ({ ...it, ordered_by: grpMeta.orderedByDish[it.dish_id] || [] }))
+      : orderItems;
+    const singleParticipants = grpMeta
+      ? [...new Set(singleItemsWithMeta.flatMap((it) => it.ordered_by || []))]
+      : [];
     const { rows: orderRows } = await client.query(
-      `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id)
-       VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6)
-       RETURNING id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, created_at, updated_at`,
-      [user.id, orderRestId, JSON.stringify(orderItems), orderTotal, eta, confirmationId]
+      `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants)
+       VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6, $7, $8)
+       RETURNING id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants, created_at, updated_at`,
+      [
+        user.id,
+        orderRestId,
+        JSON.stringify(singleItemsWithMeta),
+        orderTotal,
+        eta,
+        confirmationId,
+        grpMeta ? grpMeta.shareCode : null,
+        singleParticipants.length > 0 ? singleParticipants : (grpMeta ? grpMeta.allParticipants : []),
+      ]
     );
+    if (grpMeta) pendingCartGroupMeta.delete(String(user.id));
 
     await client.query(
       `DELETE FROM cart_items WHERE user_id = $1 AND dish_id = ANY($2::text[])`,
@@ -655,6 +677,7 @@ export async function getGroupSummary(shareCode) {
 
   return {
     share_code: g.share_code,
+    host_user_id: String(g.host_user_id),
     restaurant_id: g.restaurant_id,
     restaurant_name: g.restaurant_name || null,
     city: g.city,
@@ -798,11 +821,13 @@ export async function removeGroupItem(shareCode, itemId) {
   return getGroupSummary(code);
 }
 
+const pendingCartGroupMeta = new Map();
+
 export async function loadGroupIntoHostCart(hostUser, shareCode) {
   const code = String(shareCode || "").trim().toUpperCase();
   await withTransaction(async (client) => {
     const { rows: groupRows } = await client.query(
-      `SELECT id, host_user_id, restaurant_id FROM group_orders WHERE share_code = $1`,
+      `SELECT id, host_user_id, restaurant_id, mode FROM group_orders WHERE share_code = $1`,
       [code]
     );
     if (groupRows.length === 0) {
@@ -813,10 +838,12 @@ export async function loadGroupIntoHostCart(hostUser, shareCode) {
       throw new CommerceError("FORBIDDEN", "Only the group host can move the group bag to checkout", 403);
     }
     const { rows: gItems } = await client.query(
-      `SELECT dish_id, SUM(quantity)::int AS total_qty
-       FROM group_items
-       WHERE group_order_id = $1
-       GROUP BY dish_id`,
+      `SELECT gi.dish_id, SUM(gi.quantity)::int AS total_qty,
+              ARRAY_AGG(DISTINCT p.display_name) AS ordered_by
+       FROM group_items gi
+       JOIN group_participants p ON p.id = gi.participant_id
+       WHERE gi.group_order_id = $1
+       GROUP BY gi.dish_id`,
       [g.id]
     );
     if (gItems.length === 0) {
@@ -835,6 +862,19 @@ export async function loadGroupIntoHostCart(hostUser, shareCode) {
       `UPDATE carts SET version = version + 1, updated_at = NOW() WHERE user_id = $1`,
       [hostUser.id]
     );
+    const orderedByDish = {};
+    const allParticipants = new Set();
+    for (const row of gItems) {
+      orderedByDish[row.dish_id] = row.ordered_by || [];
+      for (const n of row.ordered_by || []) allParticipants.add(n);
+    }
+    pendingCartGroupMeta.set(String(hostUser.id), {
+      shareCode: code,
+      mode: g.mode || "multi",
+      allParticipants: [...allParticipants],
+      orderedByDish,
+      createdAt: Date.now(),
+    });
   });
 
   return getCartState(hostUser.id);
@@ -864,8 +904,10 @@ export async function placeAllGroupOrders(hostUser, shareCode) {
     const { rows: gItems } = await client.query(
       `SELECT gi.dish_id, d.name, d.price AS unit_price, d.diet, d.is_jain, d.allergens,
               d.restaurant_id, d.prep_time_mins, r.name AS restaurant_name, r.is_open, r.lat, r.lng,
-              SUM(gi.quantity)::int AS quantity
+              SUM(gi.quantity)::int AS quantity,
+              ARRAY_AGG(DISTINCT p.display_name ORDER BY p.display_name) AS ordered_by
        FROM group_items gi
+       JOIN group_participants p ON p.id = gi.participant_id
        JOIN dishes d ON d.id = gi.dish_id
        JOIN restaurants r ON r.id = d.restaurant_id
        WHERE gi.group_order_id = $1
@@ -908,6 +950,7 @@ export async function placeAllGroupOrders(hostUser, shareCode) {
         allergens: canonicalizeAllergens(row.allergens),
         restaurant_id: row.restaurant_id,
         restaurant_name: row.restaurant_name,
+        ordered_by: row.ordered_by || [],
       });
       rg.total_amount = Number((rg.total_amount + lineTotal).toFixed(2));
     }
@@ -915,11 +958,12 @@ export async function placeAllGroupOrders(hostUser, shareCode) {
     for (const rg of byRest.values()) {
       const confId = `conf_grp_${crypto.randomBytes(10).toString("hex")}`;
       const eta = calculateEtaMins(rg.prep_time_mins, rg.lat, rg.lng, null, null, hostUser.city);
+      const restParticipants = [...new Set(rg.items.flatMap((it) => it.ordered_by || []))];
       const { rows: orderRows } = await client.query(
-        `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id)
-         VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6)
-         RETURNING id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, created_at`,
-        [hostUser.id, rg.restaurant_id, JSON.stringify(rg.items), rg.total_amount, eta, confId]
+        `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants)
+         VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6, $7, $8)
+         RETURNING id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants, created_at`,
+        [hostUser.id, rg.restaurant_id, JSON.stringify(rg.items), rg.total_amount, eta, confId, code, restParticipants]
       );
       const o = orderRows[0];
       createdOrders.push({
@@ -932,6 +976,9 @@ export async function placeAllGroupOrders(hostUser, shareCode) {
         status: o.status,
         eta_mins: Number(o.eta_mins),
         confirmation_id: o.confirmation_id,
+        group_share_code: o.group_share_code,
+        group_participants: o.group_participants || [],
+        group_mode: g.mode || 'multi',
         created_at: o.created_at,
       });
     }
@@ -940,4 +987,137 @@ export async function placeAllGroupOrders(hostUser, shareCode) {
   });
 
   return { orders: createdOrders };
+}
+
+export async function placeAllCartOrders(user, reconfirmed = false) {
+  const createdOrders = [];
+  await withTransaction(async (client) => {
+    const cart = await getCartState(user.id);
+    if (cart.items.length === 0) {
+      throw new CommerceError("EMPTY_CART", "Cart is empty. Add items before placing orders.", 400);
+    }
+    const exceedsHighValue = cart.total_amount > config.reconfirmThresholdInr;
+    if (exceedsHighValue && !reconfirmed) {
+      throw new CommerceError(
+        "HIGH_VALUE_RECONFIRM_REQUIRED",
+        `Combined total ₹${cart.total_amount.toFixed(2)} exceeds ₹${config.reconfirmThresholdInr}. Explicit reconfirmation required.`,
+        409
+      );
+    }
+
+    for (const rg of cart.restaurants) {
+      const { rows: restRows } = await client.query(
+        `SELECT r.id, r.is_open, r.lat, r.lng, r.name,
+                COALESCE((SELECT ROUND(AVG(d.prep_time_mins))::int FROM dishes d WHERE d.restaurant_id = r.id), 20) AS prep_time_mins
+         FROM restaurants r WHERE r.id = $1`,
+        [rg.restaurant_id]
+      );
+      if (restRows.length === 0 || !restRows[0].is_open) {
+        throw new CommerceError(
+          "RESTAURANT_CLOSED",
+          `${rg.restaurant_name} is currently closed and cannot accept orders`,
+          409
+        );
+      }
+      const rest = restRows[0];
+      const confId = `conf_all_${crypto.randomBytes(10).toString("hex")}`;
+      const orderTotal = Number(rg.subtotal.toFixed(2));
+      const digest = computeCartDigest(config.confirmationHmacSecret, user.id, cart.cart_version, rg.items);
+      const expiresAt = new Date(Date.now() + config.confirmationTtlSeconds * 1000);
+      await client.query(
+        `INSERT INTO order_confirmations
+          (confirmation_id, user_id, cart_version, cart_digest, total_amount, requires_reconfirm, reconfirmed, expires_at, used_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+        [confId, user.id, cart.cart_version, digest, orderTotal, exceedsHighValue, Boolean(reconfirmed), expiresAt.toISOString()]
+      );
+      const eta = calculateEtaMins(
+        Number(rest.prep_time_mins || 20),
+        Number(rest.lat),
+        Number(rest.lng),
+        null,
+        null,
+        user.city
+      );
+      const grpMetaAll = pendingCartGroupMeta.get(String(user.id));
+      const allItemsWithMeta = grpMetaAll
+        ? rg.items.map((it) => ({ ...it, ordered_by: grpMetaAll.orderedByDish[it.dish_id] || [] }))
+        : rg.items;
+      const restParticipantsAll = grpMetaAll
+        ? [...new Set(allItemsWithMeta.flatMap((it) => it.ordered_by || []))]
+        : [];
+      const { rows: orderRows } = await client.query(
+        `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants)
+         VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6, $7, $8)
+         RETURNING id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_participants, created_at, updated_at`,
+        [
+          user.id,
+          rg.restaurant_id,
+          JSON.stringify(allItemsWithMeta),
+          orderTotal,
+          eta,
+          confId,
+          grpMetaAll ? grpMetaAll.shareCode : null,
+          restParticipantsAll.length > 0 ? restParticipantsAll : (grpMetaAll ? grpMetaAll.allParticipants : []),
+        ]
+      );
+      const o = orderRows[0];
+      createdOrders.push({
+        id: String(o.id),
+        order_id: String(o.id),
+        restaurant_id: o.restaurant_id,
+        restaurant_name: rest.name,
+        items: o.items_snapshot,
+        total_amount: Number(o.total_amount),
+        status: o.status,
+        eta_mins: Number(o.eta_mins),
+        confirmation_id: o.confirmation_id,
+        created_at: o.created_at,
+      });
+    }
+
+    pendingCartGroupMeta.delete(String(user.id));
+    await client.query(`DELETE FROM cart_items WHERE user_id = $1`, [user.id]);
+    await client.query(`UPDATE carts SET version = version + 1, updated_at = NOW() WHERE user_id = $1`, [user.id]);
+  });
+
+  return { orders: createdOrders };
+}
+
+export async function updateGroupRestaurant(hostUser, shareCode, restaurantId, clearExisting = true) {
+  const code = String(shareCode || "").trim().toUpperCase();
+  const nextRestId = String(restaurantId || "").trim();
+  if (!nextRestId) {
+    throw new CommerceError("RESTAURANT_REQUIRED", "Select a valid restaurant", 400);
+  }
+  await withTransaction(async (client) => {
+    const { rows: groupRows } = await client.query(
+      `SELECT id, host_user_id, restaurant_id, mode, status FROM group_orders WHERE share_code = $1 FOR UPDATE`,
+      [code]
+    );
+    if (groupRows.length === 0) {
+      throw new CommerceError("GROUP_NOT_FOUND", `Group order ${code} not found`, 404);
+    }
+    const g = groupRows[0];
+    if (String(g.host_user_id) !== String(hostUser.id)) {
+      throw new CommerceError("FORBIDDEN", "Only the group host can change the locked restaurant", 403);
+    }
+    if (g.status !== "OPEN") {
+      throw new CommerceError("GROUP_CLOSED", "This group order is no longer open", 409);
+    }
+    const { rows: rRows } = await client.query(
+      `SELECT id, name, is_open FROM restaurants WHERE id = $1`,
+      [nextRestId]
+    );
+    if (rRows.length === 0 || !rRows[0].is_open) {
+      throw new CommerceError("RESTAURANT_CLOSED", "Selected restaurant is not open", 409);
+    }
+    if (clearExisting && g.mode !== "multi" && g.restaurant_id && g.restaurant_id !== nextRestId) {
+      await client.query(`DELETE FROM group_items WHERE group_order_id = $1`, [g.id]);
+    }
+    await client.query(
+      `UPDATE group_orders SET restaurant_id = $1, updated_at = NOW() WHERE id = $2`,
+      [nextRestId, g.id]
+    );
+  });
+  return getGroupSummary(code);
 }

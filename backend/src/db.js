@@ -6,10 +6,16 @@ import { config } from "./config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const isLocalDb =
+  config.databaseUrl.includes("localhost") ||
+  config.databaseUrl.includes("127.0.0.1") ||
+  config.databaseUrl.includes("sslmode=disable");
+
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   max: 15,
   idleTimeoutMillis: 30000,
+  ...(isLocalDb ? {} : { ssl: { rejectUnauthorized: false } }),
 });
 
 export async function query(text, params = []) {

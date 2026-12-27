@@ -9,3 +9,6 @@ eval/results.json
 backend/eval/results.json
 backend/eval/latest_report.json
 .DS_Store
+
+.env.*
+!.env.example

@@ -121,9 +121,13 @@ CREATE TABLE IF NOT EXISTS orders (
         CHECK (eta_mins >= 0),
     confirmation_id TEXT UNIQUE NOT NULL
         REFERENCES order_confirmations(confirmation_id),
+    group_share_code TEXT,
+    group_participants TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_share_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_participants TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
 
 -- 8. Bonus: Group Orders (/group/:shareCode)
 CREATE TABLE IF NOT EXISTS group_orders (

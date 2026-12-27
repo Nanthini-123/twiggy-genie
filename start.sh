@@ -45,7 +45,7 @@ CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 MCP_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001
 CONFIRMATION_TTL_SECONDS=300
 RECONFIRM_THRESHOLD_INR=2000
-SSE_STEP_INTERVAL_MS=15000
+SSE_STEP_INTERVAL_MS=10000
 DATA_DIR=./data
 GEMINI_API_KEY=${CALLER_GEMINI_API_KEY}
 GEMINI_MODEL=gemini-3.5-flash-lite
@@ -77,7 +77,7 @@ fi
 
 
 # Auto-upgrade deprecated gemini-2.5-flash in existing .env
-  sed -i.bak "s/SSE_STEP_INTERVAL_MS=2500/SSE_STEP_INTERVAL_MS=15000/g" .env 2>/dev/null || true
+  sed -i.bak -E "s/SSE_STEP_INTERVAL_MS=(2500|15000)/SSE_STEP_INTERVAL_MS=10000/g" .env 2>/dev/null || true
 if [ -f .env ] && grep -q "gemini-2.5-flash" .env; then
   sed -i.bak "s/gemini-2.5-flash/gemini-3.5-flash-lite/g" .env && rm -f .env.bak
 fi

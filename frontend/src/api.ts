@@ -45,6 +45,7 @@ export interface Dish {
 export interface CartRestaurantGroup {
   restaurant_id: string;
   restaurant_name: string;
+  restaurant_city?: string;
   items: { dish_id: string; name?: string; dish_name?: string; quantity: number; unit_price: number; line_total: number; restaurant_id?: string; restaurant_name?: string }[];
   subtotal: number;
 }
@@ -93,11 +94,25 @@ export interface SuggestedDish {
 }
 
 export interface SuggestionPayload {
+  current_time_iso?: string;
   weather: { city: string; condition: string; temperature_c: number | null; source: string };
   suggestion: { slot: string; headline: string; prompt: string };
+  criteria?: {
+    city: string;
+    slot: string;
+    weather: string;
+    temperature_c: number | null;
+    diet: string;
+    allergens: string[];
+    cuisines: string[];
+    keywords: string[];
+    how_selected: string;
+  };
   dishes?: SuggestedDish[];
+  restaurants?: Array<{ id: string; name: string; cuisine: string; rating: number; is_open: boolean; price_band: number }>;
   chips: string[];
-  memory: { order_count: number; favorite_restaurant: string | null; favorite_dish?: string | null; summary: string };
+  memory: { order_count: number; is_suggested?: boolean;
+    label?: string; favorite_restaurant: string | null; favorite_dish?: string | null; summary: string };
 }
 
 export interface GroupItem {
@@ -118,6 +133,7 @@ export interface GroupItem {
 
 export interface GroupSummary {
   share_code: string;
+  host_user_id?: string;
   restaurant_id?: string | null;
   restaurant_name?: string | null;
   city: string;
@@ -132,7 +148,12 @@ export interface GroupSummary {
 }
 
 export const API_BASE =
-  (import.meta.env.VITE_API_BASE as string | undefined) || 'http://127.0.0.1:3001';
+  (import.meta.env.VITE_API_BASE as string | undefined) ||
+  (typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1'
+    ? ''
+    : 'http://127.0.0.1:3001');
 
 export function authHeaders(token: string): Record<string, string> {
   return {
@@ -270,13 +291,26 @@ export async function clearCartApi(token: string): Promise<CartState> {
   return res.json();
 }
 
-export async function previewOrderApi(token: string): Promise<OrderPreview> {
+export async function previewOrderApi(token: string, restaurantId?: string | null, reconfirmed = false): Promise<OrderPreview> {
   const res = await fetch(`${API_BASE}/api/orders/preview`, {
     method: 'POST',
     headers: authHeaders(token),
-    body: JSON.stringify({ reconfirmed: false }),
+    body: JSON.stringify({
+      reconfirmed,
+      ...(restaurantId ? { restaurant_id: restaurantId } : {}),
+    }),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Preview failed'));
+  return res.json();
+}
+
+export async function placeAllCartOrdersApi(token: string, reconfirmed: boolean) {
+  const res = await fetch(`${API_BASE}/api/orders/place-all`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ reconfirmed }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not place all orders'));
   return res.json();
 }
 
@@ -290,8 +324,14 @@ export async function placeOrderApi(token: string, confirmationId: string, recon
   return res.json();
 }
 
-export async function fetchSuggestion(token: string, city?: string): Promise<SuggestionPayload> {
-  const q = city ? `?city=${encodeURIComponent(city)}` : '';
+export async function fetchSuggestion(token: string, city?: string, forceRefresh = false): Promise<SuggestionPayload> {
+  const params = new URLSearchParams();
+  if (city) params.set('city', city);
+  if (forceRefresh) {
+    params.set('refresh', '1');
+    params.set('_t', String(Date.now()));
+  }
+  const q = params.toString() ? `?${params.toString()}` : '';
   const res = await fetch(`${API_BASE}/api/suggestions${q}`, { headers: authHeaders(token) });
   if (!res.ok) throw new Error('Suggestions unavailable');
   return res.json();
@@ -352,6 +392,9 @@ export interface OrderRecord {
   status: string;
   eta_mins: number;
   confirmation_id: string;
+  group_share_code?: string | null;
+  group_participants?: string[];
+  group_mode?: 'single' | 'multi' | null;
   created_at: string;
 }
 
@@ -415,5 +458,73 @@ export async function checkoutGroupApi(token: string, shareCode: string): Promis
     headers: authHeaders(token),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Failed to load group bag into cart'));
+  return res.json();
+}
+
+export async function updateGroupRestaurantApi(token: string, shareCode: string, restaurantId: string, clearExisting = true): Promise<GroupSummary> {
+  const res = await fetch(`${API_BASE}/api/groups/${encodeURIComponent(shareCode)}/restaurant`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ restaurant_id: restaurantId, clear_existing: clearExisting }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not change group restaurant'));
+  return res.json();
+}
+
+export async function forgotPasswordApi(email: string): Promise<{ ok: boolean; message: string; reset_token?: string; expires_in_secs?: number }> {
+  const res = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not request password reset'));
+  return res.json();
+}
+
+export async function resetPasswordApi(
+  email: string,
+  resetToken: string,
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      reset_token: resetToken,
+      new_password: newPassword,
+      confirm_password: confirmPassword,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Password reset failed'));
+  return res.json();
+}
+
+export async function changePasswordApi(
+  token: string,
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_password: confirmPassword,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not change password'));
+  return res.json();
+}
+
+export async function deleteAccountApi(token: string): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/account`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Could not delete account'));
   return res.json();
 }

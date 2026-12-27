@@ -367,13 +367,24 @@ export function buildTimeWeatherSuggestion(hour = new Date().getHours(), weather
   }
   if (t !== null && t >= 32 && h >= 10 && h < 19) {
     return {
-      slot: "hot_weather",
+      slot: "warm",
       weather: w,
       headline: `Beat the ${Math.round(t)}°C heat`,
       prompt: "Cooling bowls, salads, curd rice, or light tiffin",
       cuisines: ["Healthy", "South Indian", "Bakery"],
       keywords: ["salad", "curd", "bowl", "smoothie", "juice", "lassi", "idli", "raita"],
       max_spice: 2,
+    };
+  }
+  if (t !== null && t <= 20) {
+    return {
+      slot: "chilly",
+      weather: w,
+      headline: `Cozy ${Math.round(t)}°C comfort picks`,
+      prompt: "Hot soup, crispy snacks, biryani, or steaming masala chai",
+      cuisines: ["North Indian", "Biryani", "Chinese", "South Indian"],
+      keywords: ["soup", "biryani", "noodles", "curry", "dosa", "roast", "tikka", "roll"],
+      max_spice: 4,
     };
   }
   if (h >= 6 && h < 11) {
