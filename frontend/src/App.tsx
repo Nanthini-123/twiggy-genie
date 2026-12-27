@@ -271,7 +271,7 @@ export default function App() {
   }
 
   function isInterruptPhrase(transcript: string): boolean {
-    return /\b(?:stop|wait|ruko|hold on|excuse me|hey genie|genie|cancel|quiet|bas|suno|pause|listen|shut up)\b/i.test(
+    return /\b(?:stop|wait|ruko|ruk|hold on|excuse me|hey genie|genie|cancel|quiet|mute|bas|suno|pause|listen|shut up|band karo|actually|no wait|change that|instead)\b/i.test(
       transcript.trim()
     );
   }
@@ -280,6 +280,10 @@ export default function App() {
     const numMap: Record<string, string> = {
       zero: '0', one: '1', two: '2', three: '3', four: '4',
       five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+      rs: 'rupees', rupee: 'rupees', inr: 'rupees',
+      ether: 'eta', either: 'eta', eater: 'eta', data: 'eta',
+      min: 'mins', minute: 'mins', minutes: 'mins',
+      star: 'rating', stars: 'rating',
     };
     return raw
       .toLowerCase()
@@ -293,11 +297,15 @@ export default function App() {
 
   function fuzzyWordMatch(a: string, b: string): boolean {
     if (a === b) return true;
+    const bothDigits = /^\d+$/.test(a) && /^\d+$/.test(b);
+    if (bothDigits) {
+      if (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))) return true;
+      if (a.length >= 2 && b.length >= 2 && Math.abs(Number(a) - Number(b)) <= 5) return true;
+    }
     if (a.length >= 3 && b.length >= 3) {
       if (a.slice(0, 3) === b.slice(0, 3)) return true;
       if (a.includes(b) || b.includes(a)) return true;
     }
-    // Simple edit-distance <= 1 for short/medium words
     if (Math.abs(a.length - b.length) <= 1 && Math.min(a.length, b.length) >= 3) {
       let i = 0;
       let j = 0;
@@ -322,6 +330,17 @@ export default function App() {
     return false;
   }
 
+  function isPriceOrEtaEchoFragment(tNorm: string): boolean {
+    const tokens = tNorm.split(' ').filter(Boolean);
+    if (tokens.length === 0) return false;
+    const metaSet = new Set(['rupees', 'eta', 'mins', 'rating', 'to', 'from', 'around', 'about', 'for', 'and', 'rs']);
+    let metaOrNum = 0;
+    for (const tk of tokens) {
+      if (/^\d+$/.test(tk) || metaSet.has(tk)) metaOrNum += 1;
+    }
+    return metaOrNum >= 2 && metaOrNum / tokens.length >= 0.6;
+  }
+
   function isLikelyGenieEcho(transcript: string, duringSpeech = false): boolean {
     const spoken = lastSpokenTextRef.current;
     if (!spoken) return false;
@@ -330,6 +349,8 @@ export default function App() {
     const sNorm = normalizeForEcho(spoken);
     if (!tNorm) return true;
     if (tNorm.length >= 4 && sNorm.includes(tNorm)) return true;
+    const msSinceSpeak = Date.now() - lastSpeakEndRef.current;
+    if ((duringSpeech || msSinceSpeak < 6000) && isPriceOrEtaEchoFragment(tNorm)) return true;
     const tWords = tNorm.split(' ').filter((w) => w.length >= 1);
     const sWords = sNorm.split(' ').filter((w) => w.length >= 1);
     if (tWords.length === 0) return true;
@@ -339,12 +360,10 @@ export default function App() {
     }
     const ratio = hits / tWords.length;
     if (duringSpeech) {
-      // Any explicit interrupt phrase already bypassed above.
-      // For other 1-word sounds during speech, block only if it matches Genie's spoken text.
       if (tWords.length === 1) return ratio >= 0.9 || tWords[0].length < 4;
-      return ratio >= 0.55;
+      return ratio >= 0.35;
     }
-    return Date.now() - lastSpeakEndRef.current < 2500 && ratio >= 0.5;
+    return msSinceSpeak < 5000 && ratio >= 0.4;
   }
 
   function splitSpeechChunks(text: string): string[] {
@@ -541,13 +560,17 @@ export default function App() {
         (window.speechSynthesis.speaking || window.speechSynthesis.pending);
       if (isSpeakingNow) {
         if (isLikelyGenieEcho(spoken, true)) return;
-        // Genuine human barge-in detected: stop ALL remaining chunks immediately and keep fresh utterance
         liveSpeakGenRef.current += 1;
         window.speechSynthesis.cancel();
         lastSpeakEndRef.current = 0;
         lastSpokenTextRef.current = '';
         liveBufferRef.current = '';
         setLiveStatus('listening');
+        if (isInterruptPhrase(spoken) && spoken.split(/\s+/).length <= 2) {
+          setLiveTranscript('');
+          resetLiveIdleTimer();
+          return;
+        }
       } else if (isLikelyGenieEcho(spoken, false)) {
         return;
       }
