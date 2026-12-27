@@ -1829,20 +1829,6 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthError('');
-                      setForgotEmail(loginEmail);
-                      setResetTokenSent(false);
-                      setAuthTab('forgot');
-                    }}
-                    className="text-xs font-semibold text-[#4F46E5] hover:underline"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
                 <button
                   type="submit"
                   disabled={authLoading}
@@ -4574,20 +4560,6 @@ export default function App() {
           <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-serif text-lg text-[#0F172A]">Account Security &amp; Password</h3>
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = !showProfileReset;
-                  setShowProfileReset(next);
-                  if (next && user?.email) {
-                    setForgotEmail(user.email);
-                    await handleForgotRequest(undefined, user.email);
-                  }
-                }}
-                className="rounded-lg border border-[#4F46E5]/40 bg-[#EEF2FF] px-3 py-1.5 text-xs font-semibold text-[#3730A3] hover:bg-[#E0E7FF]"
-              >
-                {showProfileReset ? 'Hide Reset Form' : 'Forgot / Reset Password'}
-              </button>
             </div>
 
             {showProfileReset && resetTokenSent && (
