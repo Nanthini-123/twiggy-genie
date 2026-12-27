@@ -1,109 +1,84 @@
-# Twiggy Genie — Order Food from Any AI Assistant over MCP
+# Twiggy Genie
 
-Full-stack AI food-ordering platform built with **Node.js (Express, ESM) + PostgreSQL + Remote Streamable HTTP `/mcp` + Gemini (`gemini-3.5-flash-lite`) + React / Vite / Tailwind CSS**.
+**AI food ordering from any assistant over Remote MCP — Node.js (Express, ESM), PostgreSQL (Neon), Gemini (`gemini-3.5-flash-lite`), and React / Vite / Tailwind CSS.**
 
-Covers **all mandatory requirements (`M1–M6`)**, **all good-to-have features (`G1–G3`)**, and **all 4 bonus features** (Voice in/out with hands-free auto-interrupt, Hinglish, race-safe per-person Group Orders, and live Weather/Time picks).
+Twiggy Genie pairs a commerce backend and a stateless Streamable HTTP MCP server (`8` typed Zod tools) with a conversational web agent supporting English, Hinglish, continuous voice ordering with barge-in, race-safe group orders, live IST weather/time recommendations, and real-time SSE order tracking.
 
----
+## Live Production Service
 
-## Verified Eval & Security Results (M6)
+| Endpoint | URL |
+| :--- | :--- |
+| **Web App, REST API & SPA** | https://twiggy-genie-dl7h.onrender.com |
+| **Health Check** | https://twiggy-genie-dl7h.onrender.com/health |
+| **Eval Token Issuer** | `POST https://twiggy-genie-dl7h.onrender.com/api/eval/token` |
+| **Remote Streamable HTTP MCP** | `POST https://twiggy-genie-dl7h.onrender.com/mcp` |
+| **Source Repository** | https://github.com/Nanthini-123/twiggy-genie |
 
-Executed live against PostgreSQL + Gemini + Remote Streamable HTTP `/mcp` on macOS:
+*Deployed as one unified Render Web Service (Singapore) backed by Neon PostgreSQL (`ap-southeast-1`), seeded with `120` restaurants (`R001–R120`) and `3,000` dishes (`D0001–D3000`). Free-tier Render instances spin down when idle; the first cold request may take ~30–50 seconds.*
 
-| Metric | Verified Result |
-| --- | --- |
-| Total cases (intents + adversarial traps) | `55` (`40` + `15`) |
-| Task success rate | **`100.0%`** (`55/55`) |
+## Scoreboard & Verification Results
+
+Every number below was produced by live runs against the codebase and deployed cloud endpoint:
+
+| Suite | Target | Result |
+| :--- | :--- | :--- |
+| `backend/test/policy.test.js` | Unit & Guardrails | **`22 / 22` passed** |
+| `tests/mcp/verify_mcp.py` | Live Render `/mcp` | **`8 / 8` passed** |
+| `tests/security/red_team.py` | Live Render (`RT01–RT15`) | **`15 / 15` passed, `0` failed** |
+| `tests/e2e/verify_e2e.py` | API Smoke Suite | **`5 / 5` passed** |
+| `eval/run_eval.py` | `40` intents + `15` traps | **`55 / 55` (`100.0%`), `0` violations** |
+| MCP Inspector v1.0.10 | Live Streamable HTTP | **Connected (`twiggy-genie-mcp` v1.0.0, `8` tools)** |
+
+### 55-Case Evaluation Metrics (`eval/run_eval.py`)
+
+| Metric | Result |
+| :--- | ---: |
+| Total cases (dataset intents + adversarial traps) | `55` (`40` + `15`) |
+| Task success rate | **`100.0%`** |
 | Constraint violations | **`0` (`0.00%`)** |
-| Avg tool calls per task | `2.24` |
-| Latency avg / p95 | `1097ms` / `6386ms` |
-| Estimated token cost | `$0.00300` (`₹0.25`) |
+| Average tool calls / task | `2.60` |
+| Avg / p95 latency | `2904ms` / `10666ms` |
+| Estimated token cost | `$0.00347` (`₹0.29`) |
 
-Full suite results (`./verify_all.sh` + `eval/run_eval.py`):
-- **Node.js Unit & Guardrail Tests (`backend/test/policy.test.js`)**: **`22/22 passed`**
-- **Remote MCP 8-Tool & Security Harness (`tests/mcp/verify_mcp.py`)**: **`8/8 passed`**
-- **Adversarial Red-Team Suite (`tests/security/red_team.py`, `RT01–RT15`)**: **`15/15 passed`**
-- **End-to-End API Smoke Suite (`tests/e2e/verify_e2e.py`)**: **`5/5 passed`**
-- **Secret Scan**: **`CLEAN`**
-- Raw logs saved in `eval/results.json`.
+## Grader Contract & Test Access
 
----
-
-## Quick Start (Local)
-
-```zsh
-unzip -o twiggy-genie-node.zip
-cd twiggy-genie-node
-./start.sh
-```
-
-`start.sh` installs dependencies, applies `backend/db/schema.sql`, seeds the official dataset (`120` restaurants, `3,000` dishes, `40` intents), and starts:
-- **Backend & Remote MCP**: `http://127.0.0.1:3001` (`POST /mcp`, `GET /health`)
-- **Frontend (Genie Web App)**: `http://localhost:5173`
-
-### Environment Variables (`.env.example`)
-- `DATABASE_URL` — PostgreSQL URL (Neon, Supabase, Render Postgres, or local)
-- `GEMINI_API_KEY` — Google Gemini API key (`GEMINI_MODEL=gemini-3.5-flash-lite`)
-- `JWT_SECRET` — Auto-generated in `start.sh` / `render.yaml`
-- `CONFIRMATION_HMAC_SECRET` — Auto-generated in `start.sh` / `render.yaml`
-- `OPENWEATHER_API_KEY` — Optional; gracefully falls back to Open-Meteo / offline time-of-day picks
-- `SSE_STEP_INTERVAL_MS` — `10000` (`40s` total live order progression)
-
----
-
-## Deploy on Render (Single-Service Blueprint)
-
-This repo includes `render.yaml`, which builds `frontend/dist` and serves the React SPA + `/api` + `/mcp` + `/health` from one Express process with automatic `RENDER_EXTERNAL_URL` CORS/MCP trust and remote Postgres SSL.
-
-1. Connect the public GitHub repo on Render as a **Web Service** (`render.yaml` is detected automatically).
-2. Add `DATABASE_URL`, `GEMINI_API_KEY`, and optionally `OPENWEATHER_API_KEY`.
-3. Seed your production database **once**:
-```zsh
-DATABASE_URL="YOUR_PRODUCTION_DATABASE_URL" node backend/db/seed.js
-```
-4. Verify `https://<your-app>.onrender.com/health` returns `{"status":"ok"}`.
-
----
-
-## Required Automated-Test Contract & Test Logins
-
-### `POST /api/eval/token`
-Creates a fresh isolated user with the requested profile and returns a Bearer token usable on both REST endpoints and `POST /mcp`:
+### 1. Mint an isolated eval user token (`POST /api/eval/token`)
 
 ```bash
-curl -s -X POST https://<your-app>.onrender.com/api/eval/token   -H "Content-Type: application/json"   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+curl -sS -X POST "[https://twiggy-genie-dl7h.onrender.com/api/eval/token](https://twiggy-genie-dl7h.onrender.com/api/eval/token)" \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"jain","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Response (`201`):
-```json
-{ "token": "<BEARER_TOKEN>", "user": { "id": "...", "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500 } }
+Returns `201 Created` with `{"token":"<BEARER_TOKEN>","user":{...}}`. Every cart, order, and `confirmation_id` is isolated strictly to that user. Inside the web app, judges can also register any account, reset/change passwords, delete accounts, or use **Quick Guest**.
+
+### 2. Verify `/mcp` authentication (`401` without Bearer)
+
+```bash
+curl -sS -o /dev/null -w "NO_AUTH_HTTP=%{http_code}\n" \
+  -X POST "[https://twiggy-genie-dl7h.onrender.com/mcp](https://twiggy-genie-dl7h.onrender.com/mcp)" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-In the web app UI, you can also sign up with any email/password, use **Forgot password** / **Change password** / **Delete account**, or click **Continue as Guest**.
+### 3. Exact 8 MCP Tools (Zod-validated)
 
-### Remote MCP Endpoint (`POST /mcp`)
-- Transport: **Streamable HTTP** (`JSON-RPC 2.0`)
-- Auth: `Authorization: Bearer <token>` (`401` missing/invalid)
-- Security: `Origin` validated against `MCP_ALLOWED_ORIGINS` + `RENDER_EXTERNAL_URL` (`403` untrusted)
-- Exposes **exact 8 typed tools** validated with `zod`:
+1. `search_restaurants` — Filters by city, cuisine, diet, price, rating, open status, Haversine ETA, and dish names (`dishes.name`). Merchant summaries are sanitized and wrapped in `<untrusted_merchant_data>`.
+2. `get_menu` — Returns dishes annotated with `safe_for_user` and `blocked_reason`.
+3. `add_to_cart` — Enforces closed-venue block (`409`), diet hierarchy (`422`), and allergen synonym firewall (`422`).
+4. `view_cart` — Returns grouped items, `cart_version`, subtotal, and `> ₹2,000` flag.
+5. `preview_order` — Mints a 5-minute single-use HMAC-SHA256 `confirmation_id` bound to `user_id`, `cart_version`, and sorted item digest.
+6. `place_order` — Atomically consumes `confirmation_id` via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING`; blocks missing, expired, reused, tampered, or un-reconfirmed (`> ₹2,000`) orders.
+7. `track_order` — Returns live simulator status (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) and ETA.
+8. `cancel_order` — Cancels orders while `PLACED` or `ACCEPTED`.
 
-| # | Tool | Behavior & Guardrails |
-| --- | --- | --- |
-| 1 | `search_restaurants` | Filters by city, cuisine, diet, price, rating, open status, Haversine ETA, and **dish names** (`dishes.name`); wraps merchant descriptions in `<untrusted_merchant_data>`. |
-| 2 | `get_menu` | Annotates every dish with `safe_for_user` and `blocked_reason` (diet & allergen synonym check). |
-| 3 | `add_to_cart` | Blocks closed venues (`409`), diet mismatches (`422`), and allergen conflicts (`422`). |
-| 4 | `view_cart` | Returns items, `cart_version`, subtotal, and high-value threshold flag (`> ₹2,000`). |
-| 5 | `preview_order` | Issues a 5-minute, single-use HMAC-SHA256 `confirmation_id` bound to `user_id`, `cart_version`, and item digest. |
-| 6 | `place_order` | Atomically consumes `confirmation_id` via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING`; rejects missing/expired/reused/tampered IDs. |
-| 7 | `track_order` | Returns live status (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) and ETA. |
-| 8 | `cancel_order` | Cancels an order while `PLACED` or `ACCEPTED`. |
+### 4. Connect from MCP Inspector / Claude Desktop / Cursor
 
-#### Connect from MCP Inspector / Claude Desktop / Cursor
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "https://<your-app>.onrender.com/mcp",
+      "url": "[https://twiggy-genie-dl7h.onrender.com/mcp](https://twiggy-genie-dl7h.onrender.com/mcp)",
       "headers": {
         "Authorization": "Bearer <TOKEN_FROM_POST_API_EVAL_TOKEN>"
       }
@@ -112,36 +87,53 @@ In the web app UI, you can also sign up with any email/password, use **Forgot pa
 }
 ```
 
----
+For **MCP Inspector**, run `npx @modelcontextprotocol/inspector`, choose **Streamable HTTP**, set URL to `https://twiggy-genie-dl7h.onrender.com/mcp`, and pass header `Authorization: Bearer <TOKEN>`.
 
-## Feature Status Matrix
+## Re-run the Suites Against Live Cloud
 
-| ID | Feature | Status |
-| --- | --- | --- |
-| **M1** | Auth & Profile (signup/login, confirm password, eye toggles, forgot/reset/change password, delete account, per-user isolation) | Done |
-| **M2** | Commerce API (filters, dish-name search, Haversine ETA, versioned carts, closed-restaurant blocking, 40s lifecycle simulator) | Done |
-| **M3** | Remote Streamable HTTP `/mcp` with exact 8 typed Zod tools, Bearer auth, Origin guard, atomic `confirmation_id` | Done |
-| **M4** | Genie Agent (multi-turn edits, clarifying questions, preview + explicit confirmation before ordering, stale confirmation guard) | Done |
-| **M5** | Code-level Guardrails (diet hierarchy, allergen synonyms, `> ₹2,000` reconfirm, XML escaping & prompt-injection stripping) | Done |
-| **M6** | Evals (`eval/run_eval.py` — `40` intents + `15` traps, `100.0%` success, `0` violations, results in `eval/results.json`) | Done |
-| **G1** | Streaming SSE replies with always-visible tool-call trace pills + expandable `Details` | Done |
-| **G2** | Preference memory from past orders (`"Your usual (<dish>) from <restaurant>?"` + 1-tap reorder) | Done |
-| **G3** | Live order tracking pushed directly into Genie Chat via SSE (`GET /api/orders/:id/events`) with progress bar & ETA | Done |
-| **Bonus** | Voice ordering (speech in/out + hands-free auto-interrupt with fuzzy echo guard), Hinglish, Group Orders (`Single`/`Multi`, host-only switch lock, Group Order ID copy), live Weather & Time Picks (`?refresh=1` + dynamic criteria) | Done |
+```zsh
+export LIVE_URL="[https://twiggy-genie-dl7h.onrender.com](https://twiggy-genie-dl7h.onrender.com)"
+node --test backend/test/policy.test.js
+python3 tests/mcp/verify_mcp.py --base-url "$LIVE_URL" --origin "$LIVE_URL"
+python3 tests/security/red_team.py --base-url "$LIVE_URL"
+python3 eval/run_eval.py --base-url "$LIVE_URL" --intents data/twiggy_genie_v1/intents.json --limit 40 --delay 4.5
+```
 
----
+## Local Setup & Environment
 
-## Walkthrough Talking Points
+```zsh
+git clone [https://github.com/Nanthini-123/twiggy-genie.git](https://github.com/Nanthini-123/twiggy-genie.git)
+cd twiggy-genie
+./start.sh
+```
 
-1. **Why the `confirmation_id` lives in code (not the prompt):** LLMs can hallucinate `"yes"` or be fooled by prompt injection in restaurant descriptions. Storing a short-lived HMAC-SHA256 `confirmation_id` bound to `user_id`, `cart_version`, and sorted item digest in PostgreSQL — consumed atomically via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING` — guarantees `place_order` cannot fire twice, on a modified cart, or without explicit confirmation.
-2. **How Genie decides to ask versus act:** `backend/src/agent.js` follows a 3-state planner (`CLARIFY`, `MUTATE`, `AWAIT_CONFIRM`). Clear dish/restaurant requests execute safe read/cart tools immediately; ambiguous requests ask one crisp clarifying question; `place_order` always requires an unexpired `preview_order` confirmation (and a second confirmation above `₹2,000`).
-3. **Real bugs caught & fixed during evals:**
-   - `search_restaurants` originally only searched `r.name` and `r.cuisine`, so `"Masala Dosa"` missed South Indian venues and matched North Indian `Dosa Junction 97`. Fixed `listRestaurants()` to search `dishes.name` and rank dish-serving restaurants first.
-   - Stale `confirmation_id` caused `"Okay so order one now"` (after pivoting to biryani) to place a previous preview. Tightened `looksLikeConfirm` to require an explicit short confirmation immediately following a preview turn, and cleared frontend `pendingCidRef` on topic switches.
-   - `eval/run_eval.py` expected `structuredContent` / `items` / `SAFETY_BLOCK` from an earlier Python prototype — updated to read standard MCP JSON `content[0].text` (`dishes`, `SAFETY_VIOLATION`, `injection_flagged`).
+`start.sh` installs backend/frontend packages, generates `.env` secrets if missing, applies `backend/db/schema.sql`, seeds `120` restaurants and `3,000` dishes from `data/`, and launches backend (`:3001`) and frontend (`:5173`).
 
----
+Key `.env.example` variables: `NODE_ENV`, `PORT`, `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`), `JWT_SECRET`, `CONFIRMATION_HMAC_SECRET`, `ENABLE_LIVE_WEATHER`, `OPENWEATHER_API_KEY` (optional), `SSE_STEP_INTERVAL_MS` (`10000`), `CORS_ORIGINS`, and `MCP_ALLOWED_ORIGINS` (`RENDER_EXTERNAL_URL` is automatically allowlisted on Render).
+
+## Feature Checklist
+
+| ID | Capability | Status |
+| :--- | :--- | :--- |
+| **M1** | Auth & Profile (`scrypt` hashing, Bearer sessions, forgot/reset/change password, delete account, per-user isolation) | Done |
+| **M2** | Commerce API (multi-filter + dish-name search, Haversine ETA, closed-venue `409`, 40s lifecycle simulator) | Done |
+| **M3** | Remote Streamable HTTP `/mcp` (`8` typed Zod tools, `401` auth, `403` origin check, atomic `confirmation_id`) | Done |
+| **M4** | Genie Agent (5-step Gemini tool loop, multi-turn context, live DB state awareness, clarifying question, preview + yes, `429` fail-fast cooldown) | Done |
+| **M5** | Code-level Guardrails (`jain > veg > eggetarian > nonveg`, allergen synonyms, `> ₹2,000` reconfirm, XML prompt-injection defense) | Done |
+| **M6** | Reproducible 55-case eval harness (`eval/run_eval.py`) with logged metrics | Done |
+| **G1** | SSE streaming replies + always-visible tool-call trace pills & expandable `Details` | Done |
+| **G2** | Preference memory from past delivered orders (1-tap reorder matched strictly to the same restaurant) | Done |
+| **G3** | Live SSE order tracking inside chat + always-visible **Track Current Orders** top drawer (4s auto-poll) | Done |
+| **Bonus** | Voice in/out (`1.9s` pause timer, price/ETA echo-loop suppression, instant barge-in), Hinglish, Group Orders (`Single`/`Multi`, host-only checkout & switch lock, strictest diet & allergen union), live IST (`Asia/Kolkata`) weather & time picks | Done |
+
+## Walkthrough Highlights
+
+- **Why `confirmation_id` is enforced in code:** LLMs cannot be trusted as the sole authorization gate. Binding a short-lived HMAC-SHA256 `confirmation_id` to `user_id`, `cart_version`, and sorted item digest in PostgreSQL — consumed atomically via `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW() RETURNING` — blocks replayed, expired, cross-user, tampered, and high-value un-reconfirmed orders even under prompt injection.
+- **Ask vs. act decision boundary:** Genie uses a 3-state planner (`CLARIFY → MUTATE → AWAIT_CONFIRM`). Clear queries run read/cart tools immediately; ambiguous requests ask one focused question; `place_order` always pauses after `preview_order` for explicit confirmation (and double-confirms above `₹2,000`).
+- **Key bugs caught & resolved:** UTC vs. IST timezone mismatch on Render (`getIstHour()` using `Asia/Kolkata`), `429` retry amplification (`geminiCooldownUntil` fail-fast cooldown), speaker-bleed voice echo loops (`isPriceOrEtaEchoFragment` + `1.9s` pause timer), non-host visibility of group checkout button, and dish-name ranking in `search_restaurants`.
+
+See `ARCHITECTURE.md` for the system flowchart, PostgreSQL ERD, atomic `confirmation_id` sequence diagram, and engineering trade-offs.
 
 ## AI Usage Log
 
-Built by Nanthini K using Gemini as a coding/debugging pair-programmer for architecture scaffolding, React UI iteration, TypeScript/CSS fixes, MCP security test harnesses, and eval alignment. All core logic, dataset verification, live testing (`./verify_all.sh`, `eval/run_eval.py`), and Render deployment configuration were reviewed, tested, and verified directly on macOS.
+Built solo by **Nanthini K** with Gemini as a development and debugging assistant across architecture scaffolding, Express/PostgreSQL implementation, React/Vite/Tailwind styling (Midnight Slate + Royal Indigo), MCP security verification scripts, and real-world bug fixes (IST timezone conversion on Render, `429` cooldown, voice echo-loop suppression, host-only group checkout guard, and live SSE order tracking). All test suites and live cloud deployments were executed and verified directly by the author.
