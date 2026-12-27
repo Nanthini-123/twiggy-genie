@@ -1,4 +1,4 @@
-# Twiggy Genie
+# Twiggy Genie - India AI Open Round 2
 
 **AI food ordering from any assistant over Remote MCP — Node.js (Express, ESM), PostgreSQL (Neon), Gemini (`gemini-3.5-flash-lite`), and React / Vite / Tailwind CSS.**
 
