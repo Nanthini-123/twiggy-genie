@@ -4466,16 +4466,21 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-2 border-t border-[#E2E8F0] pt-3">
-                  <button
-                    type="button"
-                    disabled={!group.items || group.items.length === 0}
-                    onClick={handleCheckoutGroup}
-                    className="rounded-lg bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3730A3] disabled:opacity-40"
-                  >
-                    Host: Move Group Bag to Cart &amp; Checkout
-                  </button>
-
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#E2E8F0] pt-3">
+                  {Boolean(user?.id && group.host_user_id && String(group.host_user_id) === String(user.id)) ? (
+                    <button
+                      type="button"
+                      disabled={!group.items || group.items.length === 0}
+                      onClick={handleCheckoutGroup}
+                      className="rounded-lg bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3730A3] disabled:opacity-40"
+                    >
+                      Host: Move Group Bag to Cart &amp; Checkout
+                    </button>
+                  ) : (
+                    <p className="text-xs font-medium text-[#475569]">
+                      Waiting for the host to review the group bag and place the order.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
